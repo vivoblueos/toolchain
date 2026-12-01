@@ -1,0 +1,63 @@
+name: Build and release rootfs ext4 image
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag where built images are storing to"
+        required: true
+        default: "v0.8.0"
+
+jobs:
+  build:
+    permissions:
+      contents: write
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y e2fsprogs jq
+
+      - name: Clone rootfs_test repository
+        run: |
+          git clone https://github.com/vivoblueos/rootfs_test.git rootfs_test
+
+      - name: Create ext4 image
+        run: |
+          size=$(du -s --apparent-size --block-size=1M rootfs_test/rootfs | cut -f1)
+          size=$((size + 64))
+          truncate -s ${size}M rootfs.ext4
+          mkfs.ext4 -d rootfs_test/rootfs rootfs.ext4
+
+      - name: Get release page
+        uses: octokit/request-action@v2.x
+        id: get_release_page
+        with:
+          route: GET /repos/vivoblueos/toolchain/releases/tags/${{ github.event.inputs.tag }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Get release url
+        id: get_release_url
+        run: |
+          url=$(echo "${RESP}" | jq -r '.upload_url')
+          echo "url=$url" >> $GITHUB_OUTPUT
+        env:
+          RESP: ${{ steps.get_release_page.outputs.data }}
+
+      - name: Get release date
+        id: get_release_date
+        run: echo "date_time=$(date '+%Y_%m_%d_%H_%M')" >> $GITHUB_ENV
+
+      - name: Upload Release Asset
+        uses: actions/upload-release-asset@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          upload_url: ${{ steps.get_release_url.outputs.url }}
+          asset_path: ./rootfs.ext4
+          asset_name: rootfs-${{ env.date_time }}.ext4
+          asset_content_type: application/octet-stream
